@@ -19,7 +19,7 @@ mod tests {
         use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        rand::rng().fill_bytes(&mut data);
         let unstructured = arbitrary::Unstructured::new(&data);
         let msg = RequestMessage::arbitrary_take_rest(unstructured).unwrap();
 
@@ -32,7 +32,7 @@ mod tests {
         use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        rand::rng().fill_bytes(&mut data);
         let unstructured = arbitrary::Unstructured::new(&data);
         let pl = RequestPayload::arbitrary_take_rest(unstructured).unwrap();
         let msg = RequestMessage::new(ProtocolVersion::V1_0, pl);
@@ -46,7 +46,7 @@ mod tests {
         use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        rand::rng().fill_bytes(&mut data);
         let unstructured = arbitrary::Unstructured::new(&data);
         // let msg = RequestMessage::arbitrary_take_rest(unstructured).unwrap();
         let msg = RequestMessage::new(

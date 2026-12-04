@@ -1,6 +1,6 @@
 use pkcs8::{DecodePrivateKey, DecodePublicKey};
 use rsa::{
-    BigUint, RsaPrivateKey, RsaPublicKey,
+    BoxedUint, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey},
     pkcs8::{EncodePrivateKey, EncodePublicKey},
     traits::{PrivateKeyParts, PublicKeyParts},
@@ -18,25 +18,33 @@ use crate::{
 
 use super::super::{FormatRsaPrivate, FormatRsaPublic, FromObject, bytes_to_bit_length};
 
+fn to_bytes_be(v: &BoxedUint) -> Vec<u8> {
+    v.to_be_bytes_trimmed_vartime().into_vec()
+}
+
+fn from_bytes_be(bytes: &[u8]) -> BoxedUint {
+    BoxedUint::from_be_slice_vartime(bytes)
+}
+
 impl From<&RsaPrivateKey> for TransparentRSAPrivateKey {
     fn from(value: &RsaPrivateKey) -> Self {
         Self {
-            modulus: BigInteger::unsigned(value.n().to_bytes_be()),
-            private_exponent: Some(BigInteger::unsigned(value.d().to_bytes_be())),
-            public_exponent: Some(BigInteger::unsigned(value.e().to_bytes_be())),
+            modulus: BigInteger::unsigned(to_bytes_be(value.n())),
+            private_exponent: Some(BigInteger::unsigned(to_bytes_be(value.d()))),
+            public_exponent: Some(BigInteger::unsigned(to_bytes_be(value.e()))),
             p: value
                 .primes()
                 .first()
-                .map(|v| BigInteger::unsigned(v.to_bytes_be())),
+                .map(|v| BigInteger::unsigned(to_bytes_be(v))),
             q: value
                 .primes()
                 .get(1)
-                .map(|v| BigInteger::unsigned(v.to_bytes_be())),
-            prime_exponent_p: value.dp().map(|v| BigInteger::unsigned(v.to_bytes_be())),
-            prime_exponent_q: value.dq().map(|v| BigInteger::unsigned(v.to_bytes_be())),
+                .map(|v| BigInteger::unsigned(to_bytes_be(v))),
+            prime_exponent_p: value.dp().map(|v| BigInteger::unsigned(to_bytes_be(v))),
+            prime_exponent_q: value.dq().map(|v| BigInteger::unsigned(to_bytes_be(v))),
             crt_coefficient: value
                 .crt_coefficient()
-                .map(|v| BigInteger::unsigned(v.to_bytes_be())),
+                .map(|v| BigInteger::unsigned(to_bytes_be(&v))),
         }
     }
 }
@@ -54,14 +62,14 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
                 ..
             } => {
                 let primes = if let (Some(p), Some(q)) = (p, q) {
-                    vec![BigUint::from_bytes_be(p), BigUint::from_bytes_be(q)]
+                    vec![from_bytes_be(p), from_bytes_be(q)]
                 } else {
                     vec![]
                 };
-                Ok(rsa::RsaPrivateKey::from_components(
-                    BigUint::from_bytes_be(modulus),
-                    BigUint::from_bytes_be(e),
-                    BigUint::from_bytes_be(d),
+                Ok(rsa::PrivateKey::from_components(
+                    from_bytes_be(modulus),
+                    from_bytes_be(e),
+                    from_bytes_be(d),
                     primes,
                 )?)
             }
@@ -72,10 +80,10 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
                 p: Some(p),
                 q: Some(q),
                 ..
-            } => Ok(rsa::RsaPrivateKey::from_p_q(
-                BigUint::from_bytes_be(p),
-                BigUint::from_bytes_be(q),
-                BigUint::from_bytes_be(e),
+            } => Ok(rsa::PrivateKey::from_p_q(
+                from_bytes_be(p),
+                from_bytes_be(q),
+                from_bytes_be(e),
             )?),
             _ => Err(KeyError::InvalidRsaParameter {
                 parameter: "private_exponent or (p, q)",
@@ -87,8 +95,8 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
 impl From<&RsaPublicKey> for TransparentRSAPublicKey {
     fn from(value: &RsaPublicKey) -> Self {
         Self {
-            modulus: BigInteger::unsigned(value.n().to_bytes_be()),
-            public_exponent: BigInteger::unsigned(value.e().to_bytes_be()),
+            modulus: BigInteger::unsigned(to_bytes_be(value.n())),
+            public_exponent: BigInteger::unsigned(to_bytes_be(value.e())),
         }
     }
 }
@@ -97,8 +105,8 @@ impl TryFrom<&TransparentRSAPublicKey> for RsaPublicKey {
     type Error = KeyError;
     fn try_from(value: &TransparentRSAPublicKey) -> Result<Self, Self::Error> {
         Ok(Self::new(
-            BigUint::from_bytes_be(&value.modulus),
-            BigUint::from_bytes_be(&value.public_exponent),
+            from_bytes_be(&value.modulus),
+            from_bytes_be(&value.public_exponent),
         )?)
     }
 }
@@ -166,8 +174,8 @@ impl TryFrom<PrivateKey> for RsaPrivateKey {
         match mat {
             KeyMaterial::TransparentRSAPrivateKey(pkey) => Ok(pkey.try_into()?),
             KeyMaterial::Bytes(bytes) => match kb.key_format_type {
-                KeyFormatType::PKCS1 => Ok(RsaPrivateKey::from_pkcs1_der(bytes)?),
-                KeyFormatType::PKCS8 => Ok(RsaPrivateKey::from_pkcs8_der(bytes)?),
+                KeyFormatType::PKCS1 => Ok(rsa::PrivateKey::from_pkcs1_der(bytes)?),
+                KeyFormatType::PKCS8 => Ok(rsa::PrivateKey::from_pkcs8_der(bytes)?),
                 other => Err(KeyError::UnsupportedKeyFormat(other)),
             },
             _ => Err(KeyError::InvalidKeyValue),
