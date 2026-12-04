@@ -184,6 +184,9 @@ or X.509), fails with a `KeyError::ConversionError`. This limit comes from the
 `rsa` crate, starting from version 0.10. RSA private keys whose prime factors
 are wider than half the modulus (unbalanced primes) are also rejected, in every
 format, so that imported keys keep the `rsa` crate's fast CRT representation.
+PKCS#8 and X.509 RSA keys identified as `id-RSASSA-PSS` are rejected too,
+since `rsa` keys cannot carry that restriction and would re-export them as
+`rsaEncryption`.
 
 The `ttlv` crate has its own feature flags (`xml`, `text`, `derive`, `chrono`,
 `serde`, `arbitrary`, `bitflags`), all opt-in (empty default set). See
