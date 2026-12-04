@@ -6,7 +6,10 @@ use rsa::{
         DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey, RsaPrivateKeyRef, Version,
         der::{Decode, asn1::Null},
     },
-    pkcs8::{EncodePrivateKey, EncodePublicKey, ObjectIdentifier, PrivateKeyInfoRef},
+    pkcs8::{
+        EncodePrivateKey, EncodePublicKey, PrivateKeyInfoRef,
+        spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef},
+    },
     traits::{PrivateKeyParts, PublicKeyParts},
 };
 use ttlv::BigInteger;
@@ -137,33 +140,41 @@ fn private_key_from_pkcs1(key: RsaPrivateKeyRef<'_>) -> Result<::rsa::PrivateKey
     )
 }
 
-/// Decodes a PKCS#8 `PrivateKeyInfo` holding an RSA key, applying the same algorithm
-/// checks as the `rsa` crate's own decoder.
-fn private_key_from_pkcs8(der: &[u8]) -> Result<::rsa::PrivateKey, KeyError> {
+/// Checks that an RSA key's algorithm identifier is `rsaEncryption` with NULL parameters.
+///
+/// Keys identified as `id-RSASSA-PSS` are restricted to RSASSA-PSS ([RFC 4055 section 1.2]).
+/// `rsa::PrivateKey` and `rsa::PublicKey` cannot hold that restriction, and would export
+/// such a key as `rsaEncryption`, silently broadening its declared use: they are rejected.
+///
+/// [RFC 4055 section 1.2]: https://www.rfc-editor.org/rfc/rfc4055#section-1.2
+fn check_rsa_encryption_algorithm(algorithm: &AlgorithmIdentifierRef<'_>) -> Result<(), KeyError> {
     use ::rsa::pkcs8::spki::Error as SpkiError;
-    const ID_RSASSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
 
-    let info = PrivateKeyInfoRef::from_der(der).map_err(KeyError::conversion)?;
-    match info.algorithm.oid {
-        ::rsa::pkcs1::ALGORITHM_OID => {
-            let params = info
-                .algorithm
-                .parameters_any()
-                .map_err(KeyError::conversion)?;
-            if params != Null.into() {
-                return Err(KeyError::conversion(SpkiError::KeyMalformed));
-            }
-        }
-        ID_RSASSA_PSS => {
-            if info.algorithm.parameters.is_some() {
-                return Err(KeyError::conversion(SpkiError::KeyMalformed));
-            }
-        }
-        oid => return Err(KeyError::conversion(SpkiError::OidUnknown { oid })),
+    if algorithm.oid != ::rsa::pkcs1::ALGORITHM_OID {
+        return Err(KeyError::conversion(SpkiError::OidUnknown {
+            oid: algorithm.oid,
+        }));
     }
+    if algorithm.parameters_any().map_err(KeyError::conversion)? != Null.into() {
+        return Err(KeyError::conversion(SpkiError::KeyMalformed));
+    }
+    Ok(())
+}
+
+/// Decodes a PKCS#8 `PrivateKeyInfo` holding an `rsaEncryption` key.
+fn private_key_from_pkcs8(der: &[u8]) -> Result<::rsa::PrivateKey, KeyError> {
+    let info = PrivateKeyInfoRef::from_der(der).map_err(KeyError::conversion)?;
+    check_rsa_encryption_algorithm(&info.algorithm)?;
     private_key_from_pkcs1(
         RsaPrivateKeyRef::try_from(info.private_key).map_err(KeyError::conversion)?,
     )
+}
+
+/// Decodes an X.509 `SubjectPublicKeyInfo` holding an `rsaEncryption` key.
+fn public_key_from_spki(der: &[u8]) -> Result<::rsa::PublicKey, KeyError> {
+    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(KeyError::conversion)?;
+    check_rsa_encryption_algorithm(&spki.algorithm)?;
+    Ok(::rsa::PublicKey::from_public_key_der(der)?)
 }
 
 /// Builds a key from its primes, computing the private exponent from the Carmichael function
@@ -300,7 +311,7 @@ impl TryFrom<PublicKey> for ::rsa::PublicKey {
             KeyMaterial::TransparentRSAPublicKey(pkey) => Ok(pkey.try_into()?),
             KeyMaterial::Bytes(bytes) => match kb.key_format_type {
                 KeyFormatType::PKCS1 => Ok(::rsa::PublicKey::from_pkcs1_der(bytes)?),
-                KeyFormatType::X509 => Ok(::rsa::PublicKey::from_public_key_der(bytes)?),
+                KeyFormatType::X509 => public_key_from_spki(bytes),
                 other => Err(KeyError::UnsupportedKeyFormat(other)),
             },
             _ => Err(KeyError::InvalidKeyValue),
@@ -601,6 +612,88 @@ mod tests {
                 parameter: "private_exponent"
             })
         ));
+    }
+
+    const ID_RSASSA_PSS: ::rsa::pkcs8::ObjectIdentifier =
+        ::rsa::pkcs8::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
+
+    fn with_bytes<O: Into<crate::objects::Object>>(
+        obj: O,
+        bytes: Vec<u8>,
+    ) -> crate::objects::Object {
+        let mut obj: crate::objects::Object = obj.into();
+        let kb = match &mut obj {
+            crate::objects::Object::PrivateKey(k) => &mut k.key_block,
+            crate::objects::Object::PublicKey(k) => &mut k.key_block,
+            _ => unreachable!(),
+        };
+        match kb.key_value.as_mut().unwrap() {
+            crate::objects::KeyValue::Plain(v) => v.key_material = KeyMaterial::Bytes(bytes),
+            crate::objects::KeyValue::Wrapped(_) => unreachable!(),
+        }
+        obj
+    }
+
+    #[test]
+    fn pkcs8_private_key_rejects_rsassa_pss() {
+        use crate::{
+            interop::{FromObject, ToObject},
+            types::ProtocolVersion,
+        };
+        use ::rsa::pkcs1::der::{Encode, asn1::OctetStringRef};
+
+        let key = new_key();
+        let pkcs1 = key.to_pkcs1_der().unwrap();
+        let pss = PrivateKeyInfoRef::new(
+            AlgorithmIdentifierRef {
+                oid: ID_RSASSA_PSS,
+                parameters: None,
+            },
+            OctetStringRef::new(pkcs1.as_bytes()).unwrap(),
+        )
+        .to_der()
+        .unwrap();
+
+        let obj: PrivateKey = key
+            .to_kmip_object(FormatRsaPrivate::PKCS8, ProtocolVersion::V1_4)
+            .unwrap();
+        // The same key, identified as `rsaEncryption`, imports.
+        assert_eq!(
+            ::rsa::PrivateKey::from_kmip_object(obj.clone().into()).unwrap(),
+            key
+        );
+        assert!(::rsa::PrivateKey::from_kmip_object(with_bytes(obj, pss)).is_err());
+    }
+
+    #[test]
+    fn x509_public_key_rejects_rsassa_pss() {
+        use crate::{
+            interop::{FromObject, ToObject},
+            types::ProtocolVersion,
+        };
+        use ::rsa::pkcs1::der::{Encode, asn1::BitStringRef};
+
+        let key = new_key().to_public_key();
+        let pkcs1 = key.to_pkcs1_der().unwrap();
+        let pss = SubjectPublicKeyInfoRef {
+            algorithm: AlgorithmIdentifierRef {
+                oid: ID_RSASSA_PSS,
+                parameters: None,
+            },
+            subject_public_key: BitStringRef::from_bytes(pkcs1.as_bytes()).unwrap(),
+        }
+        .to_der()
+        .unwrap();
+
+        let obj: PublicKey = key
+            .to_kmip_object(FormatRsaPublic::X509, ProtocolVersion::V1_4)
+            .unwrap();
+        // The same key, identified as `rsaEncryption`, imports.
+        assert_eq!(
+            ::rsa::PublicKey::from_kmip_object(obj.clone().into()).unwrap(),
+            key
+        );
+        assert!(::rsa::PublicKey::from_kmip_object(with_bytes(obj, pss)).is_err());
     }
 
     #[test]
