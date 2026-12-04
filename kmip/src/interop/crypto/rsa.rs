@@ -1,6 +1,6 @@
 use pkcs8::{DecodePrivateKey, DecodePublicKey};
 use rsa::{
-    BoxedUint, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
+    BoxedUint,
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey},
     pkcs8::{EncodePrivateKey, EncodePublicKey},
     traits::{PrivateKeyParts, PublicKeyParts},
@@ -26,8 +26,8 @@ fn from_bytes_be(bytes: &[u8]) -> BoxedUint {
     BoxedUint::from_be_slice_vartime(bytes)
 }
 
-impl From<&RsaPrivateKey> for TransparentRSAPrivateKey {
-    fn from(value: &RsaPrivateKey) -> Self {
+impl From<&::rsa::PrivateKey> for TransparentRSAPrivateKey {
+    fn from(value: &::rsa::PrivateKey) -> Self {
         Self {
             modulus: BigInteger::unsigned(to_bytes_be(value.n())),
             private_exponent: Some(BigInteger::unsigned(to_bytes_be(value.d()))),
@@ -49,7 +49,7 @@ impl From<&RsaPrivateKey> for TransparentRSAPrivateKey {
     }
 }
 
-impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
+impl TryFrom<&TransparentRSAPrivateKey> for ::rsa::PrivateKey {
     type Error = KeyError;
     fn try_from(value: &TransparentRSAPrivateKey) -> Result<Self, Self::Error> {
         match value {
@@ -66,7 +66,7 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
                 } else {
                     vec![]
                 };
-                Ok(rsa::PrivateKey::from_components(
+                Ok(::rsa::PrivateKey::from_components(
                     from_bytes_be(modulus),
                     from_bytes_be(e),
                     from_bytes_be(d),
@@ -80,7 +80,7 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
                 p: Some(p),
                 q: Some(q),
                 ..
-            } => Ok(rsa::PrivateKey::from_p_q(
+            } => Ok(::rsa::PrivateKey::from_p_q(
                 from_bytes_be(p),
                 from_bytes_be(q),
                 from_bytes_be(e),
@@ -92,8 +92,8 @@ impl TryFrom<&TransparentRSAPrivateKey> for RsaPrivateKey {
     }
 }
 
-impl From<&RsaPublicKey> for TransparentRSAPublicKey {
-    fn from(value: &RsaPublicKey) -> Self {
+impl From<&::rsa::PublicKey> for TransparentRSAPublicKey {
+    fn from(value: &::rsa::PublicKey) -> Self {
         Self {
             modulus: BigInteger::unsigned(to_bytes_be(value.n())),
             public_exponent: BigInteger::unsigned(to_bytes_be(value.e())),
@@ -101,7 +101,7 @@ impl From<&RsaPublicKey> for TransparentRSAPublicKey {
     }
 }
 
-impl TryFrom<&TransparentRSAPublicKey> for RsaPublicKey {
+impl TryFrom<&TransparentRSAPublicKey> for ::rsa::PublicKey {
     type Error = KeyError;
     fn try_from(value: &TransparentRSAPublicKey) -> Result<Self, Self::Error> {
         Ok(Self::new(
@@ -111,7 +111,7 @@ impl TryFrom<&TransparentRSAPublicKey> for RsaPublicKey {
     }
 }
 
-impl ToKeyMaterial<PublicKey> for RsaPublicKey {
+impl ToKeyMaterial<PublicKey> for ::rsa::PublicKey {
     const ALGORITHM: CryptographicAlgorithm = CryptographicAlgorithm::RSA;
     type Format = FormatRsaPublic;
 
@@ -128,7 +128,7 @@ impl ToKeyMaterial<PublicKey> for RsaPublicKey {
     }
 }
 
-impl TryFrom<PublicKey> for RsaPublicKey {
+impl TryFrom<PublicKey> for ::rsa::PublicKey {
     type Error = KeyError;
     fn try_from(pkey: PublicKey) -> Result<Self, Self::Error> {
         let kb = pkey.key_block;
@@ -146,8 +146,8 @@ impl TryFrom<PublicKey> for RsaPublicKey {
         match mat {
             KeyMaterial::TransparentRSAPublicKey(pkey) => Ok(pkey.try_into()?),
             KeyMaterial::Bytes(bytes) => match kb.key_format_type {
-                KeyFormatType::PKCS1 => Ok(RsaPublicKey::from_pkcs1_der(bytes)?),
-                KeyFormatType::X509 => Ok(RsaPublicKey::from_public_key_der(bytes)?),
+                KeyFormatType::PKCS1 => Ok(::rsa::PublicKey::from_pkcs1_der(bytes)?),
+                KeyFormatType::X509 => Ok(::rsa::PublicKey::from_public_key_der(bytes)?),
                 other => Err(KeyError::UnsupportedKeyFormat(other)),
             },
             _ => Err(KeyError::InvalidKeyValue),
@@ -155,7 +155,7 @@ impl TryFrom<PublicKey> for RsaPublicKey {
     }
 }
 
-impl TryFrom<PrivateKey> for RsaPrivateKey {
+impl TryFrom<PrivateKey> for ::rsa::PrivateKey {
     type Error = KeyError;
     fn try_from(pkey: PrivateKey) -> Result<Self, Self::Error> {
         let kb = pkey.key_block;
@@ -174,8 +174,8 @@ impl TryFrom<PrivateKey> for RsaPrivateKey {
         match mat {
             KeyMaterial::TransparentRSAPrivateKey(pkey) => Ok(pkey.try_into()?),
             KeyMaterial::Bytes(bytes) => match kb.key_format_type {
-                KeyFormatType::PKCS1 => Ok(rsa::PrivateKey::from_pkcs1_der(bytes)?),
-                KeyFormatType::PKCS8 => Ok(rsa::PrivateKey::from_pkcs8_der(bytes)?),
+                KeyFormatType::PKCS1 => Ok(::rsa::PrivateKey::from_pkcs1_der(bytes)?),
+                KeyFormatType::PKCS8 => Ok(::rsa::PrivateKey::from_pkcs8_der(bytes)?),
                 other => Err(KeyError::UnsupportedKeyFormat(other)),
             },
             _ => Err(KeyError::InvalidKeyValue),
@@ -183,7 +183,7 @@ impl TryFrom<PrivateKey> for RsaPrivateKey {
     }
 }
 
-impl ToKeyMaterial<PrivateKey> for RsaPrivateKey {
+impl ToKeyMaterial<PrivateKey> for ::rsa::PrivateKey {
     const ALGORITHM: CryptographicAlgorithm = CryptographicAlgorithm::RSA;
     type Format = FormatRsaPrivate;
 
@@ -206,14 +206,14 @@ impl ToKeyMaterial<PrivateKey> for RsaPrivateKey {
     }
 }
 
-impl FromObject<PrivateKey> for RsaPrivateKey {
+impl FromObject<PrivateKey> for ::rsa::PrivateKey {
     fn from_kmip_object(object: Object) -> Result<Self, KeyError> {
         let pkey = PrivateKey::try_from(object)?;
         pkey.try_into()
     }
 }
 
-impl FromObject<PublicKey> for RsaPublicKey {
+impl FromObject<PublicKey> for ::rsa::PublicKey {
     fn from_kmip_object(object: Object) -> Result<Self, KeyError> {
         let pkey = PublicKey::try_from(object)?;
         pkey.try_into()
