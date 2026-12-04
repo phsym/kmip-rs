@@ -178,6 +178,11 @@ cannot be enabled together (they export conflicting symbols).
 | `interop-openssl`     | no      | Cryptographic interop using OpenSSL.                                          |
 | `interop-boring`      | no      | Cryptographic interop using BoringSSL.                                        |
 
+With `interop-rust-crypto`, RSA public keys whose modulus is smaller than 1024
+bits are rejected: converting such a key, in any format (Transparent, PKCS#1
+or X.509), fails with a `KeyError::ConversionError`. This limit comes from the
+`rsa` crate, starting from version 0.10.
+
 The `ttlv` crate has its own feature flags (`xml`, `text`, `derive`, `chrono`,
 `serde`, `arbitrary`, `bitflags`), all opt-in (empty default set). See
 [`ttlv/README.md`](ttlv/README.md#cargo-features). When using `kmip` you

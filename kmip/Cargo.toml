@@ -30,7 +30,7 @@ interop-openssl = ["dep:openssl"]
 interop-boring = ["dep:boring"]
 
 interop-rust-crypto = ["interop-rsa", "interop-p256", "interop-p384", "interop-p521"]
-interop-rsa = ["dep:rsa"]
+interop-rsa = ["dep:rsa", "dep:crypto-bigint"]
 _interop-elliptic-curve = ["dep:elliptic-curve", "dep:sec1", "dep:pkcs8"]
 interop-p256 = ["dep:p256", "_interop-elliptic-curve"]
 interop-p384 = ["dep:p384", "_interop-elliptic-curve"]
@@ -72,6 +72,7 @@ serde_with = { version = "3", optional = true, features = ["base64"] }
 cfg_eval = { version = "0.1", optional = true }
 
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding"], optional = true }
+crypto-bigint = { version = "0.7", default-features = false, features = ["alloc"], optional = true }
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
 p384 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
 p521 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
