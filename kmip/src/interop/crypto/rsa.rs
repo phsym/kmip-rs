@@ -74,15 +74,13 @@ fn secret_from_bytes_be(
     BoxedUint::from_be_slice(value, bits_precision).map_err(|_| invalid())
 }
 
-/// Converts a length in bytes into a precision in bits.
-fn bytes_to_bits_precision(len: usize) -> Result<u32, KeyError> {
+/// Converts the length in bytes of `parameter` into a precision in bits.
+fn bytes_to_bits_precision(len: usize, parameter: &'static str) -> Result<u32, KeyError> {
     u32::try_from(len)
         .ok()
         .and_then(|len| len.checked_mul(8))
         .filter(|bits| *bits > 0)
-        .ok_or(KeyError::InvalidRsaParameter {
-            parameter: "modulus",
-        })
+        .ok_or(KeyError::InvalidRsaParameter { parameter })
 }
 
 /// Checks that an RSA key's algorithm identifier is `rsaEncryption`: the `rsa` crate's
@@ -143,7 +141,7 @@ impl TryFrom<&TransparentRSAPrivateKey> for ::rsa::PrivateKey {
         let n = strip_leading_zeros(&value.modulus);
         match (&value.private_exponent, &value.p, &value.q) {
             (Some(d), p, q) => {
-                let bits = bytes_to_bits_precision(n.len())?;
+                let bits = bytes_to_bits_precision(n.len(), "modulus")?;
                 let primes = match (p, q) {
                     (Some(p), Some(q)) => vec![
                         secret_from_bytes_be(p, bits, "p")?,
@@ -161,14 +159,14 @@ impl TryFrom<&TransparentRSAPrivateKey> for ::rsa::PrivateKey {
             (None, Some(p), Some(q)) => {
                 // The modulus may be omitted in this layout: fall back on the encoded
                 // lengths of the primes, which are public.
-                let len = if n.is_empty() {
-                    p.len() + q.len()
+                let (len, parameter) = if n.is_empty() {
+                    (p.len() + q.len(), "(p, q)")
                 } else {
-                    n.len()
+                    (n.len(), "modulus")
                 };
                 // Decode the primes at the half-width the key stores them at, so that
                 // `from_p_q` does not compute at twice the needed precision.
-                let bits = bytes_to_bits_precision(len)?.div_ceil(2);
+                let bits = bytes_to_bits_precision(len, parameter)?.div_ceil(2);
                 Ok(Self::from_p_q(
                     secret_from_bytes_be(p, bits, "p")?,
                     secret_from_bytes_be(q, bits, "q")?,
@@ -541,11 +539,14 @@ mod tests {
         full.private_exponent = Some(prefixed(&[0; 16], &d));
         assert_eq!(::rsa::PrivateKey::try_from(&full).unwrap(), key);
 
-        // A nonzero byte beyond the modulus width is rejected.
-        let width = full.modulus.len();
-        let mut too_large = vec![0u8; width.saturating_sub(d.len())];
-        too_large.insert(0, 1);
-        full.private_exponent = Some(prefixed(&too_large, &d));
+        // A nonzero byte just beyond the modulus width is rejected: the value is one byte
+        // wider than the modulus, sign byte excluded.
+        let width = strip_leading_zeros(&full.modulus).len();
+        let d_magnitude = strip_leading_zeros(&d);
+        let mut too_large = vec![0u8; width + 1 - d_magnitude.len()];
+        too_large[0] = 1;
+        full.private_exponent = Some(prefixed(&too_large, d_magnitude));
+        assert_eq!(full.private_exponent.as_ref().unwrap().len(), width + 1);
         assert!(matches!(
             ::rsa::PrivateKey::try_from(&full),
             Err(KeyError::InvalidRsaParameter {
@@ -590,6 +591,29 @@ mod tests {
         assert!(matches!(
             ::rsa::PrivateKey::try_from(&key),
             Err(KeyError::InvalidRsaParameter { parameter: "p" })
+        ));
+    }
+
+    #[test]
+    fn p_q_layout_without_modulus_names_primes_when_empty() {
+        // `BigInteger` constructors never build an empty value, but its bytes can be cleared.
+        let empty = || {
+            let mut v = BigInteger::unsigned(vec![0]);
+            v.clear();
+            v
+        };
+        let key = TransparentRSAPrivateKey {
+            modulus: empty(),
+            p: Some(empty()),
+            q: Some(empty()),
+            private_exponent: None,
+            ..unbalanced_key()
+        };
+        assert!(matches!(
+            ::rsa::PrivateKey::try_from(&key),
+            Err(KeyError::InvalidRsaParameter {
+                parameter: "(p, q)"
+            })
         ));
     }
 
