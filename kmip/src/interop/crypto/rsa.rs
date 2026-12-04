@@ -49,16 +49,26 @@ fn public_from_bytes_be(bytes: &[u8]) -> BoxedUint {
 ///
 /// The decoded slice only depends on the precision and the input length, both public.
 /// Any excess prefix, such as KMIP's sign byte, must be all zeros: it is checked as a
-/// whole, without an early exit.
+/// whole, without an early exit. When the precision is not a whole number of bytes,
+/// the unused high bits of the top byte must be zero too, since `BoxedUint::from_be_slice`
+/// would silently drop them.
 fn secret_from_bytes_be(
     bytes: &[u8],
     bits_precision: u32,
     parameter: &'static str,
 ) -> Result<BoxedUint, KeyError> {
     let invalid = || KeyError::InvalidRsaParameter { parameter };
-    let width = usize::try_from(bits_precision.div_ceil(8)).map_err(|_| invalid())?;
+    let width_bytes = bits_precision.div_ceil(8);
+    let width = usize::try_from(width_bytes).map_err(|_| invalid())?;
     let (excess, value) = bytes.split_at(bytes.len().saturating_sub(width));
-    if excess.iter().fold(0u8, |acc, b| acc | b) != 0 {
+    // Bits of the top byte above the precision: 0 to 7.
+    let unused_bits = width_bytes * 8 - bits_precision;
+    let top_excess = match value.first() {
+        // The slice length is public: only a full-width value has a partial top byte.
+        Some(top) if value.len() == width => top & !(0xffu8 >> unused_bits),
+        _ => 0,
+    };
+    if excess.iter().fold(top_excess, |acc, b| acc | b) != 0 {
         return Err(invalid());
     }
     BoxedUint::from_be_slice(value, bits_precision).map_err(|_| invalid())
@@ -541,6 +551,49 @@ mod tests {
             Err(KeyError::InvalidRsaParameter {
                 parameter: "private_exponent"
             })
+        ));
+    }
+
+    #[test]
+    fn secret_from_bytes_be_rejects_bits_above_partial_byte_precision() {
+        // 1028 bits: the top byte of a 129-byte value only holds 4 bits.
+        let mut bytes = [0xffu8; 129];
+        assert!(matches!(
+            secret_from_bytes_be(&bytes, 1028, "p"),
+            Err(KeyError::InvalidRsaParameter { parameter: "p" })
+        ));
+        bytes[0] = 0x1f;
+        assert!(secret_from_bytes_be(&bytes, 1028, "p").is_err());
+
+        // A value that fits the precision is accepted, with or without zero padding.
+        bytes[0] = 0x0f;
+        let expected = BoxedUint::from_be_slice(&bytes, 1028).unwrap();
+        assert_eq!(secret_from_bytes_be(&bytes, 1028, "p").unwrap(), expected);
+        let mut padded = vec![0u8; 3];
+        padded.extend_from_slice(&bytes);
+        assert_eq!(secret_from_bytes_be(&padded, 1028, "p").unwrap(), expected);
+
+        // A shorter value never has a partial top byte.
+        assert!(secret_from_bytes_be(&[0xff; 128], 1028, "p").is_ok());
+    }
+
+    #[test]
+    fn p_q_layout_rejects_prime_wider_than_odd_length_modulus_allows() {
+        // A 257-byte modulus gives the primes a precision of 1028 bits: a 1032-bit p
+        // must be rejected rather than truncated.
+        let key = TransparentRSAPrivateKey {
+            modulus: BigInteger::unsigned(vec![0xff; 257]),
+            public_exponent: Some(BigInteger::unsigned(vec![1, 0, 1])),
+            p: Some(BigInteger::unsigned(vec![0xff; 129])),
+            q: Some(BigInteger::unsigned(vec![0x0f; 129])),
+            private_exponent: None,
+            prime_exponent_p: None,
+            prime_exponent_q: None,
+            crt_coefficient: None,
+        };
+        assert!(matches!(
+            ::rsa::PrivateKey::try_from(&key),
+            Err(KeyError::InvalidRsaParameter { parameter: "p" })
         ));
     }
 
