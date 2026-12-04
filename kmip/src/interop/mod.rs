@@ -378,7 +378,7 @@ mod tests {
     use super::*;
 
     #[cfg(any(feature = "interop-rsa", feature = "interop-p256"))]
-    fn make_key_block(
+    pub(crate) fn make_key_block(
         format: KeyFormatType,
         alg: Option<CryptographicAlgorithm>,
         material: KeyMaterial,
@@ -548,7 +548,7 @@ mod tests {
         ))
         .into();
 
-        let err = rsa::PrivateKey::from_kmip_object(obj).expect_err("should fail");
+        let err = ::rsa::PrivateKey::from_kmip_object(obj).expect_err("should fail");
         assert!(
             matches!(err, KeyError::UnsupportedKeyFormat(KeyFormatType::Raw)),
             "expected UnsupportedKeyFormat(Raw), got: {err:?}"

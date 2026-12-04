@@ -1,13 +1,12 @@
-use pkcs8::DecodePublicKey;
 use rsa::{
     BoxedUint,
     pkcs1::{
         DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey,
-        der::{Decode, asn1::Null},
+        der::Decode,
     },
     pkcs8::{
-        DecodePrivateKey, EncodePrivateKey, EncodePublicKey, PrivateKeyInfoRef,
-        spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef},
+        AlgorithmIdentifierRef, EncodePrivateKey, EncodePublicKey, PrivateKeyInfoRef,
+        SubjectPublicKeyInfoRef,
     },
     traits::{PrivateKeyParts, PublicKeyParts},
 };
@@ -27,8 +26,8 @@ use super::super::{FormatRsaPrivate, FormatRsaPublic, FromObject, bytes_to_bit_l
 /// Encodes a value as a minimal big-endian byte string, as KMIP canonically encodes big
 /// integers. The output length, which is all this variable-time encoding depends on, is
 /// part of the encoded key anyway.
-fn to_bytes_be(v: &BoxedUint) -> Vec<u8> {
-    v.to_be_bytes_trimmed_vartime().into_vec()
+fn to_big_integer(v: &BoxedUint) -> BigInteger {
+    BigInteger::unsigned(v.to_be_bytes_trimmed_vartime().into_vec())
 }
 
 /// Strips the leading zero bytes of a public big-endian integer, such as the sign byte
@@ -74,58 +73,8 @@ fn bytes_to_bits_precision(len: usize, parameter: &'static str) -> Result<u32, K
         .ok_or(KeyError::InvalidRsaParameter { parameter })
 }
 
-/// Builds a private key from its big-endian encoded components.
-///
-/// Keys are built with the `rsa` crate's default policy, which stores each prime with half
-/// the modulus width for fast CRT operations: keys whose prime factors are wider than that
-/// (unbalanced primes) are rejected.
-fn private_key_from_components(
-    modulus: &[u8],
-    public_exponent: &[u8],
-    private_exponent: Option<&[u8]>,
-    primes: Option<(&[u8], &[u8])>,
-) -> Result<::rsa::PrivateKey, KeyError> {
-    let e = public_from_bytes_be(public_exponent);
-    match (private_exponent, primes) {
-        (Some(d), primes) => {
-            let bits = bytes_to_bits_precision(strip_leading_zeros(modulus).len(), "modulus")?;
-            let primes = match primes {
-                Some((p, q)) => vec![
-                    secret_from_bytes_be(p, bits, "p")?,
-                    secret_from_bytes_be(q, bits, "q")?,
-                ],
-                None => vec![],
-            };
-            Ok(::rsa::PrivateKey::from_components(
-                public_from_bytes_be(modulus),
-                e,
-                secret_from_bytes_be(d, bits, "private_exponent")?,
-                primes,
-            )?)
-        }
-        (None, Some((p, q))) => {
-            // The modulus may be omitted in this layout: fall back on the encoded
-            // lengths of the primes, which are public.
-            let modulus = strip_leading_zeros(modulus);
-            let len = if modulus.is_empty() {
-                p.len().saturating_add(q.len())
-            } else {
-                modulus.len()
-            };
-            let bits = bytes_to_bits_precision(len, "modulus")?;
-            Ok(::rsa::PrivateKey::from_p_q(
-                secret_from_bytes_be(p, bits, "p")?,
-                secret_from_bytes_be(q, bits, "q")?,
-                e,
-            )?)
-        }
-        (None, None) => Err(KeyError::InvalidRsaParameter {
-            parameter: "private_exponent or (p, q)",
-        }),
-    }
-}
-
-/// Checks that an RSA key's algorithm identifier is `rsaEncryption` with NULL parameters.
+/// Checks that an RSA key's algorithm identifier is `rsaEncryption`: the `rsa` crate's
+/// decoders then check its NULL parameters.
 ///
 /// Keys identified as `id-RSASSA-PSS` are restricted to RSASSA-PSS ([RFC 4055 section 1.2]).
 /// `rsa::PrivateKey` and `rsa::PublicKey` cannot hold that restriction, and would export
@@ -133,83 +82,99 @@ fn private_key_from_components(
 ///
 /// [RFC 4055 section 1.2]: https://www.rfc-editor.org/rfc/rfc4055#section-1.2
 fn check_rsa_encryption_algorithm(algorithm: &AlgorithmIdentifierRef<'_>) -> Result<(), KeyError> {
-    use ::rsa::pkcs8::spki::Error as SpkiError;
-
-    if algorithm.oid != ::rsa::pkcs1::ALGORITHM_OID {
-        return Err(KeyError::conversion(SpkiError::OidUnknown {
-            oid: algorithm.oid,
-        }));
-    }
-    if algorithm.parameters_any().map_err(KeyError::conversion)? != Null.into() {
-        return Err(KeyError::conversion(SpkiError::KeyMalformed));
-    }
-    Ok(())
+    algorithm
+        .assert_algorithm_oid(::rsa::pkcs1::ALGORITHM_OID)
+        .map(|_| ())
+        .map_err(KeyError::conversion)
 }
 
 /// Decodes a PKCS#8 `PrivateKeyInfo` holding an `rsaEncryption` key.
 fn private_key_from_pkcs8(der: &[u8]) -> Result<::rsa::PrivateKey, KeyError> {
     let info = PrivateKeyInfoRef::from_der(der).map_err(KeyError::conversion)?;
     check_rsa_encryption_algorithm(&info.algorithm)?;
-    Ok(::rsa::PrivateKey::from_pkcs8_der(der)?)
+    Ok(::rsa::PrivateKey::try_from(info)?)
 }
 
 /// Decodes an X.509 `SubjectPublicKeyInfo` holding an `rsaEncryption` key.
 fn public_key_from_spki(der: &[u8]) -> Result<::rsa::PublicKey, KeyError> {
     let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(KeyError::conversion)?;
     check_rsa_encryption_algorithm(&spki.algorithm)?;
-    Ok(::rsa::PublicKey::from_public_key_der(der)?)
+    Ok(::rsa::PublicKey::try_from(spki)?)
 }
 
 impl From<&::rsa::PrivateKey> for TransparentRSAPrivateKey {
     fn from(value: &::rsa::PrivateKey) -> Self {
         Self {
-            modulus: BigInteger::unsigned(to_bytes_be(value.n())),
-            private_exponent: Some(BigInteger::unsigned(to_bytes_be(value.d()))),
-            public_exponent: Some(BigInteger::unsigned(to_bytes_be(value.e()))),
-            p: value
-                .primes()
-                .first()
-                .map(|v| BigInteger::unsigned(to_bytes_be(v))),
-            q: value
-                .primes()
-                .get(1)
-                .map(|v| BigInteger::unsigned(to_bytes_be(v))),
-            prime_exponent_p: value.dp().map(|v| BigInteger::unsigned(to_bytes_be(v))),
-            prime_exponent_q: value.dq().map(|v| BigInteger::unsigned(to_bytes_be(v))),
-            crt_coefficient: value
-                .crt_coefficient()
-                .map(|v| BigInteger::unsigned(to_bytes_be(&v))),
+            modulus: to_big_integer(value.n()),
+            private_exponent: Some(to_big_integer(value.d())),
+            public_exponent: Some(to_big_integer(value.e())),
+            p: value.primes().first().map(|p| to_big_integer(p)),
+            q: value.primes().get(1).map(|q| to_big_integer(q)),
+            prime_exponent_p: value.dp().map(to_big_integer),
+            prime_exponent_q: value.dq().map(to_big_integer),
+            crt_coefficient: value.qinv().map(|qinv| to_big_integer(&qinv.retrieve())),
         }
     }
 }
 
+/// Keys are built with the `rsa` crate's default policy, which stores each prime with half
+/// the modulus width for fast CRT operations: keys whose prime factors are wider than that
+/// (unbalanced primes) are rejected.
 impl TryFrom<&TransparentRSAPrivateKey> for ::rsa::PrivateKey {
     type Error = KeyError;
     fn try_from(value: &TransparentRSAPrivateKey) -> Result<Self, Self::Error> {
-        let e = value
-            .public_exponent
-            .as_ref()
-            .ok_or(KeyError::InvalidRsaParameter {
+        let e = public_from_bytes_be(value.public_exponent.as_ref().ok_or(
+            KeyError::InvalidRsaParameter {
                 parameter: "public_exponent",
-            })?;
-        let primes = match (&value.p, &value.q) {
-            (Some(p), Some(q)) => Some((p.as_slice(), q.as_slice())),
-            _ => None,
-        };
-        private_key_from_components(
-            &value.modulus,
-            e,
-            value.private_exponent.as_deref().map(Vec::as_slice),
-            primes,
-        )
+            },
+        )?);
+        let n = strip_leading_zeros(&value.modulus);
+        match (&value.private_exponent, &value.p, &value.q) {
+            (Some(d), p, q) => {
+                let bits = bytes_to_bits_precision(n.len(), "modulus")?;
+                let primes = match (p, q) {
+                    (Some(p), Some(q)) => vec![
+                        secret_from_bytes_be(p, bits, "p")?,
+                        secret_from_bytes_be(q, bits, "q")?,
+                    ],
+                    _ => vec![],
+                };
+                Ok(Self::from_components(
+                    BoxedUint::from_be_slice_vartime(n),
+                    e,
+                    secret_from_bytes_be(d, bits, "private_exponent")?,
+                    primes,
+                )?)
+            }
+            (None, Some(p), Some(q)) => {
+                // The modulus may be omitted in this layout: fall back on the encoded
+                // lengths of the primes, which are public.
+                let len = if n.is_empty() {
+                    p.len().saturating_add(q.len())
+                } else {
+                    n.len()
+                };
+                // Decode the primes at the half-width the key stores them at, so that
+                // `from_p_q` does not compute at twice the needed precision.
+                let bits = bytes_to_bits_precision(len, "modulus")?.div_ceil(2);
+                Ok(Self::from_p_q(
+                    secret_from_bytes_be(p, bits, "p")?,
+                    secret_from_bytes_be(q, bits, "q")?,
+                    e,
+                )?)
+            }
+            _ => Err(KeyError::InvalidRsaParameter {
+                parameter: "private_exponent or (p, q)",
+            }),
+        }
     }
 }
 
 impl From<&::rsa::PublicKey> for TransparentRSAPublicKey {
     fn from(value: &::rsa::PublicKey) -> Self {
         Self {
-            modulus: BigInteger::unsigned(to_bytes_be(value.n())),
-            public_exponent: BigInteger::unsigned(to_bytes_be(value.e())),
+            modulus: to_big_integer(value.n()),
+            public_exponent: to_big_integer(value.e()),
         }
     }
 }
@@ -335,15 +300,19 @@ impl FromObject<PublicKey> for ::rsa::PublicKey {
 
 #[cfg(test)]
 mod tests {
-    use std::hash::{BuildHasher, RandomState};
-
-    use ::rsa::traits::PrivateKeyParts;
+    use std::{
+        fmt::Debug,
+        hash::{BuildHasher, Hash, RandomState},
+    };
 
     use super::*;
-    use crate::{
-        interop::{FromObject, ToObject},
-        types::ProtocolVersion,
-    };
+    use crate::{interop::tests::make_key_block, objects::KeyBlock};
+
+    fn assert_eq_and_hash<T: PartialEq + Hash + Debug>(a: &T, b: &T) {
+        let state = RandomState::new();
+        assert_eq!(a, b);
+        assert_eq!(state.hash_one(a), state.hash_one(b));
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -397,29 +366,40 @@ mod tests {
         ::rsa::PrivateKey::new(&mut getrandom::SysRng, 1024).unwrap()
     }
 
+    /// A valid public key, without the cost of generating one.
+    fn public_key() -> ::rsa::PublicKey {
+        ::rsa::PublicKey::new(
+            BoxedUint::from_be_slice_vartime(&hex(UNBALANCED_N)),
+            BoxedUint::from(0x10001u32),
+        )
+        .unwrap()
+    }
+
+    /// An RSA key object holding `der` in `format`.
+    fn der_object<K: From<KeyBlock> + Into<Object>>(format: KeyFormatType, der: &[u8]) -> Object {
+        K::from(make_key_block(
+            format,
+            Some(CryptographicAlgorithm::RSA),
+            KeyMaterial::Bytes(der.to_vec()),
+        ))
+        .into()
+    }
+
     #[test]
     fn transparent_public_key_round_trip_preserves_eq_and_hash() {
-        let state = RandomState::new();
-        for _ in 0..4 {
-            let key = new_key().to_public_key();
-            let transparent = TransparentRSAPublicKey::from(&key);
-            let imported = ::rsa::PublicKey::try_from(&transparent).unwrap();
-            assert_eq!(imported, key);
-            assert_eq!(state.hash_one(&imported), state.hash_one(&key));
-        }
+        let key = public_key();
+        let transparent = TransparentRSAPublicKey::from(&key);
+        assert_eq_and_hash(&::rsa::PublicKey::try_from(&transparent).unwrap(), &key);
     }
 
     #[test]
     fn transparent_public_key_accepts_sign_padding() {
-        let key = new_key().to_public_key();
+        let key = public_key();
         let mut transparent = TransparentRSAPublicKey::from(&key);
         let mut modulus = vec![0, 0];
         modulus.extend_from_slice(&transparent.modulus);
         transparent.modulus = BigInteger::signed(modulus);
-        let imported = ::rsa::PublicKey::try_from(&transparent).unwrap();
-        let state = RandomState::new();
-        assert_eq!(imported, key);
-        assert_eq!(state.hash_one(&imported), state.hash_one(&key));
+        assert_eq_and_hash(&::rsa::PublicKey::try_from(&transparent).unwrap(), &key);
     }
 
     fn assert_signs_for(key: &::rsa::PrivateKey, public: &::rsa::PublicKey) {
@@ -453,13 +433,9 @@ mod tests {
 
     #[test]
     fn transparent_private_key_round_trip_all_layouts() {
-        let state = RandomState::new();
         let key = new_key();
         let full = TransparentRSAPrivateKey::from(&key);
-
-        let imported = ::rsa::PrivateKey::try_from(&full).unwrap();
-        assert_eq!(imported, key);
-        assert_eq!(state.hash_one(&imported), state.hash_one(&key));
+        assert_eq_and_hash(&::rsa::PrivateKey::try_from(&full).unwrap(), &key);
 
         let d_only = TransparentRSAPrivateKey {
             p: None,
@@ -516,19 +492,13 @@ mod tests {
         assert!(::rsa::PrivateKey::try_from(&p_q_only).is_err());
 
         // The `rsa` crate's DER decoders ignore the CRT values: use placeholders.
-        let (n, d, p, q) = (
-            hex(UNBALANCED_N),
-            hex(UNBALANCED_D),
-            hex(UNBALANCED_P),
-            hex(UNBALANCED_Q),
-        );
         let uint = |bytes| UintRef::new(bytes).unwrap();
         let pkcs1 = RsaPrivateKeyRef {
-            modulus: uint(&n),
+            modulus: uint(&full.modulus),
             public_exponent: uint(&[0x01, 0x00, 0x01]),
-            private_exponent: uint(&d),
-            prime1: uint(&p),
-            prime2: uint(&q),
+            private_exponent: uint(full.private_exponent.as_ref().unwrap()),
+            prime1: uint(full.p.as_ref().unwrap()),
+            prime2: uint(full.q.as_ref().unwrap()),
             exponent1: uint(&[1]),
             exponent2: uint(&[1]),
             coefficient: uint(&[1]),
@@ -537,11 +507,11 @@ mod tests {
         .to_der()
         .unwrap();
 
-        let obj: PrivateKey = new_key()
-            .to_kmip_object(FormatRsaPrivate::PKCS1, ProtocolVersion::V1_4)
-            .unwrap();
         assert!(matches!(
-            ::rsa::PrivateKey::from_kmip_object(with_bytes(obj, pkcs1)),
+            ::rsa::PrivateKey::from_kmip_object(der_object::<PrivateKey>(
+                KeyFormatType::PKCS1,
+                &pkcs1
+            )),
             Err(KeyError::ConversionError(_))
         ));
     }
@@ -577,21 +547,21 @@ mod tests {
     const ID_RSASSA_PSS: ::rsa::pkcs8::ObjectIdentifier =
         ::rsa::pkcs8::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
 
-    fn with_bytes<O: Into<crate::objects::Object>>(
-        obj: O,
-        bytes: Vec<u8>,
-    ) -> crate::objects::Object {
-        let mut obj: crate::objects::Object = obj.into();
-        let kb = match &mut obj {
-            crate::objects::Object::PrivateKey(k) => &mut k.key_block,
-            crate::objects::Object::PublicKey(k) => &mut k.key_block,
-            _ => unreachable!(),
-        };
-        match kb.key_value.as_mut().unwrap() {
-            crate::objects::KeyValue::Plain(v) => v.key_material = KeyMaterial::Bytes(bytes),
-            crate::objects::KeyValue::Wrapped(_) => unreachable!(),
-        }
-        obj
+    /// `key`, encoded as `der`, imports; the same key identified as `pss` does not.
+    fn assert_only_rsa_encryption_imports<K, O>(
+        key: &K,
+        format: KeyFormatType,
+        der: &[u8],
+        pss: &[u8],
+    ) where
+        K: FromObject<O> + PartialEq + Debug,
+        O: From<KeyBlock> + Into<Object> + TryFrom<Object>,
+    {
+        assert_eq!(
+            &K::from_kmip_object(der_object::<O>(format, der)).unwrap(),
+            key
+        );
+        assert!(K::from_kmip_object(der_object::<O>(format, pss)).is_err());
     }
 
     #[test]
@@ -610,22 +580,20 @@ mod tests {
         .to_der()
         .unwrap();
 
-        let obj: PrivateKey = key
-            .to_kmip_object(FormatRsaPrivate::PKCS8, ProtocolVersion::V1_4)
-            .unwrap();
-        // The same key, identified as `rsaEncryption`, imports.
-        assert_eq!(
-            ::rsa::PrivateKey::from_kmip_object(obj.clone().into()).unwrap(),
-            key
+        let der = key.to_pkcs8_der().unwrap();
+        assert_only_rsa_encryption_imports::<_, PrivateKey>(
+            &key,
+            KeyFormatType::PKCS8,
+            der.as_bytes(),
+            &pss,
         );
-        assert!(::rsa::PrivateKey::from_kmip_object(with_bytes(obj, pss)).is_err());
     }
 
     #[test]
     fn x509_public_key_rejects_rsassa_pss() {
         use ::rsa::pkcs1::der::{Encode, asn1::BitStringRef};
 
-        let key = new_key().to_public_key();
+        let key = public_key();
         let pkcs1 = key.to_pkcs1_der().unwrap();
         let pss = SubjectPublicKeyInfoRef {
             algorithm: AlgorithmIdentifierRef {
@@ -637,15 +605,13 @@ mod tests {
         .to_der()
         .unwrap();
 
-        let obj: PublicKey = key
-            .to_kmip_object(FormatRsaPublic::X509, ProtocolVersion::V1_4)
-            .unwrap();
-        // The same key, identified as `rsaEncryption`, imports.
-        assert_eq!(
-            ::rsa::PublicKey::from_kmip_object(obj.clone().into()).unwrap(),
-            key
+        let der = key.to_public_key_der().unwrap();
+        assert_only_rsa_encryption_imports::<_, PublicKey>(
+            &key,
+            KeyFormatType::X509,
+            der.as_bytes(),
+            &pss,
         );
-        assert!(::rsa::PublicKey::from_kmip_object(with_bytes(obj, pss)).is_err());
     }
 
     #[test]
