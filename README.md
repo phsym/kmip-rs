@@ -181,7 +181,9 @@ cannot be enabled together (they export conflicting symbols).
 With `interop-rust-crypto`, RSA public keys whose modulus is smaller than 1024
 bits are rejected: converting such a key, in any format (Transparent, PKCS#1
 or X.509), fails with a `KeyError::ConversionError`. This limit comes from the
-`rsa` crate, starting from version 0.10.
+`rsa` crate, starting from version 0.10. RSA private keys whose prime factors
+are wider than half the modulus (unbalanced primes) are also rejected, in every
+format, so that imported keys keep the `rsa` crate's fast CRT representation.
 
 The `ttlv` crate has its own feature flags (`xml`, `text`, `derive`, `chrono`,
 `serde`, `arbitrary`, `bitflags`), all opt-in (empty default set). See
