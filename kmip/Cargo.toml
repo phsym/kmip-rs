@@ -71,17 +71,17 @@ serde = { version = "1", optional = true, features = ["derive"] }
 serde_with = { version = "3", optional = true, features = ["base64"] }
 cfg_eval = { version = "0.1", optional = true }
 
-rsa = { version = "0.9", default-features = false, features = ["std"], optional = true }
-p256 = { version = "0.13", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
-p384 = { version = "0.13", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
-p521 = { version = "0.13", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
-elliptic-curve = { version = "0.13", default-features = false, features = ["std", "pkcs8", "sec1", "arithmetic"], optional = true }
-pkcs8 = { version = "0.10", default-features = false, optional = true }
-sec1 = { version = "0.7", default-features = false, optional = true }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"], optional = true }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
+p384 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
+p521 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"], optional = true }
+elliptic-curve = { version = "0.14", default-features = false, features = ["std", "pkcs8", "sec1", "arithmetic"], optional = true }
+pkcs8 = { version = "0.11", default-features = false, optional = true }
+sec1 = { version = "0.8", default-features = false, optional = true }
 
 [dev-dependencies]
 # kmip = { path = ".", features = ["interop-rust-crypto"] }
-rsa = { version = "0.9", default-features = false, features = ["std"] }
-p256 = { version = "0.13", default-features = false, features = ["arithmetic", "pkcs8"] }
-rand = "0.8"
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "pkcs8"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
 rcgen = "0.14"

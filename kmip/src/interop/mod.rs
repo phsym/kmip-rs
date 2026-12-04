@@ -128,6 +128,13 @@ impl From<::rsa::pkcs1::Error> for KeyError {
 }
 
 #[cfg(feature = "_interop-elliptic-curve")]
+impl From<::elliptic_curve::DecodeError> for KeyError {
+    fn from(err: ::elliptic_curve::DecodeError) -> Self {
+        Self::conversion(err)
+    }
+}
+
+#[cfg(feature = "_interop-elliptic-curve")]
 impl From<::elliptic_curve::Error> for KeyError {
     fn from(err: ::elliptic_curve::Error) -> Self {
         Self::conversion(err)
@@ -371,7 +378,7 @@ mod tests {
     use super::*;
 
     #[cfg(any(feature = "interop-rsa", feature = "interop-p256"))]
-    fn make_key_block(
+    pub(crate) fn make_key_block(
         format: KeyFormatType,
         alg: Option<CryptographicAlgorithm>,
         material: KeyMaterial,
@@ -511,8 +518,6 @@ mod tests {
     #[cfg(feature = "interop-rsa")]
     #[test]
     fn rsa_public_key_rejects_wrong_algorithm_with_typed_error() {
-        use ::rsa::RsaPublicKey;
-
         let obj: Object = crate::objects::PublicKey::from(make_key_block(
             KeyFormatType::PKCS1,
             Some(CryptographicAlgorithm::AES),
@@ -520,7 +525,7 @@ mod tests {
         ))
         .into();
 
-        let err = RsaPublicKey::from_kmip_object(obj).expect_err("should fail");
+        let err = ::rsa::PublicKey::from_kmip_object(obj).expect_err("should fail");
         assert!(
             matches!(
                 err,
@@ -536,8 +541,6 @@ mod tests {
     #[cfg(feature = "interop-rsa")]
     #[test]
     fn rsa_private_key_rejects_unsupported_format_with_typed_error() {
-        use ::rsa::RsaPrivateKey;
-
         let obj: Object = crate::objects::PrivateKey::from(make_key_block(
             KeyFormatType::Raw,
             Some(CryptographicAlgorithm::RSA),
@@ -545,7 +548,7 @@ mod tests {
         ))
         .into();
 
-        let err = RsaPrivateKey::from_kmip_object(obj).expect_err("should fail");
+        let err = ::rsa::PrivateKey::from_kmip_object(obj).expect_err("should fail");
         assert!(
             matches!(err, KeyError::UnsupportedKeyFormat(KeyFormatType::Raw)),
             "expected UnsupportedKeyFormat(Raw), got: {err:?}"
@@ -566,7 +569,7 @@ mod tests {
             prime_exponent_q: None,
             crt_coefficient: None,
         };
-        let err = ::rsa::RsaPrivateKey::try_from(&transparent).expect_err("should fail");
+        let err = ::rsa::PrivateKey::try_from(&transparent).expect_err("should fail");
         assert!(
             matches!(err, KeyError::InvalidRsaParameter { .. }),
             "expected InvalidRsaParameter, got: {err:?}"
@@ -603,7 +606,7 @@ mod tests {
     #[test]
     fn rsa_pkcs1_error_wraps_to_conversion_error() {
         use ::rsa::pkcs1::DecodeRsaPrivateKey;
-        let underlying = ::rsa::RsaPrivateKey::from_pkcs1_der(b"garbage")
+        let underlying = ::rsa::PrivateKey::from_pkcs1_der(b"garbage")
             .expect_err("garbage DER must fail to parse");
         let err: KeyError = underlying.into();
         assert!(

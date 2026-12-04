@@ -23,6 +23,7 @@ mod tests {
         },
         types::{CryptographicParameters, Name, ProtocolVersion, TemplateAttribute},
     };
+    use p256::elliptic_curve::Generate;
     use ttlv::{MaybeKnownTag, Struct, TTLV, Value};
 
     #[test]
@@ -259,7 +260,7 @@ mod tests {
     fn register_pkcs8_rsa() {
         let mut client = setup::new_client();
 
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
 
         client
             .register()
@@ -276,7 +277,7 @@ mod tests {
     #[test]
     fn register_pkcs1_rsa() {
         let mut client = setup::new_client();
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
 
         client
             .register()
@@ -293,7 +294,7 @@ mod tests {
     #[test]
     fn register_transparent_rsa() {
         let mut client = setup::new_client();
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
 
         // let key = openssl::rsa::Rsa::generate(2048).unwrap();
         client
@@ -312,7 +313,7 @@ mod tests {
     #[test]
     fn register_pkcs8_ecdsa() {
         let mut client = setup::new_client();
-        let key = p256::SecretKey::random(&mut rand::thread_rng());
+        let key = p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
         client
             .register()
             .private_key(
@@ -328,7 +329,7 @@ mod tests {
     #[test]
     fn register_sec1_ecdsa() {
         let mut client = setup::new_client();
-        let key = p256::SecretKey::random(&mut rand::thread_rng());
+        let key = p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
         client
             .register()
             .private_key(
@@ -344,7 +345,7 @@ mod tests {
     #[test]
     fn register_transparent_ecdsa() {
         let mut client = setup::new_client();
-        let key = p256::SecretKey::random(&mut rand::thread_rng());
+        let key = p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
         client
             .register()
             .private_key(
@@ -360,7 +361,7 @@ mod tests {
     #[test]
     fn register_transparent_ecdsa_public() {
         let mut client = setup::new_client();
-        let key = p256::SecretKey::random(&mut rand::thread_rng());
+        let key = p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
         client
             .register()
             .public_key(
@@ -498,7 +499,7 @@ mod tests {
     #[test]
     fn set_link() {
         let mut client = setup::new_client();
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
         let privkey = client
             .register()
             .private_key(
@@ -533,7 +534,7 @@ mod tests {
     #[test]
     fn set_link_ecdsa() {
         let mut client = setup::new_client();
-        let key = p256::SecretKey::random(&mut rand::thread_rng());
+        let key = p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
 
         let privkey = client
             .register()
@@ -616,7 +617,7 @@ mod tests {
 
     // // fn get_rsa(client: &mut Client) {
     // //     // let pkey = openssl::rsa::Rsa::generate(2048).unwrap();
-    // //     let pkey = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+    // //     let pkey = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
     // //     let id = client
     // //         .register()
     // //         .private_key(
@@ -632,7 +633,7 @@ mod tests {
     // //     let resp = client.get(id).exec().unwrap();
 
     // //     let pkey2 = resp
-    // //         .private_key::<rsa::RsaPrivateKey>()
+    // //         .private_key::<rsa::PrivateKey>()
     // //         // .private_key::<openssl::rsa::Rsa<openssl::pkey::Private>>()
     // //         .unwrap();
 
@@ -647,7 +648,7 @@ mod tests {
     // //     let pkey =
     // //         // openssl::ec::EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap())
     // //         //     .unwrap();
-    // //         p256::SecretKey::random(&mut rand::thread_rng());
+    // //         p256::SecretKey::try_generate_from_rng(&mut getrandom::SysRng).unwrap();
     // //     let id = client
     // //         .register()
     // //         .private_key(

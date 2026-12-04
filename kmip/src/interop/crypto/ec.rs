@@ -1,8 +1,7 @@
 use elliptic_curve::{
     AffinePoint, Curve, CurveArithmetic, FieldBytesSize,
-    generic_array::GenericArray,
     pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey},
-    sec1::{FromEncodedPoint, ModulusSize, ToEncodedPoint},
+    sec1::{FromSec1Point, ModulusSize, ToSec1Point},
 };
 use pkcs8::AssociatedOid;
 
@@ -43,7 +42,7 @@ impl CurveExt for p521::NistP521 {
 impl<C> ToKeyMaterial<PublicKey> for elliptic_curve::PublicKey<C>
 where
     C: CurveArithmetic + CurveExt + AssociatedOid,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
     const ALGORITHM: CryptographicAlgorithm = CryptographicAlgorithm::EC;
@@ -56,7 +55,7 @@ where
             FormatEcPublic::X509 => KeyMaterial::Bytes(self.to_public_key_der()?.into_vec()),
             FormatEcPublic::Transparent => TransparentECPublicKey {
                 recommended_curve: C::RECOMMENDED_CURVE,
-                q_string: self.as_affine().to_encoded_point(false).as_bytes().to_vec(),
+                q_string: self.as_affine().to_sec1_point(false).as_bytes().to_vec(),
             }
             .into(),
         })
@@ -70,7 +69,7 @@ where
 impl<C> ToKeyMaterial<PrivateKey> for elliptic_curve::SecretKey<C>
 where
     C: Curve + CurveExt + CurveArithmetic + AssociatedOid,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
     const ALGORITHM: CryptographicAlgorithm = CryptographicAlgorithm::EC;
@@ -83,7 +82,7 @@ where
             FormatEcPrivate::SEC1 => KeyMaterial::Bytes({
                 use sec1::der::Encode;
                 let private_key_bytes = self.to_bytes();
-                let public_key_bytes = self.public_key().to_encoded_point(false);
+                let public_key_bytes = self.public_key().to_sec1_point(false);
                 // XXX: Need to do the serializing ourselves, because the one from the lib does not include the parameters
                 sec1::EcPrivateKey {
                     private_key: &private_key_bytes,
@@ -109,7 +108,7 @@ where
 impl<C> FromObject<PublicKey> for elliptic_curve::PublicKey<C>
 where
     C: CurveArithmetic + CurveExt + AssociatedOid,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
     fn from_kmip_object(object: Object) -> Result<Self, KeyError> {
@@ -150,7 +149,7 @@ where
 impl<C> FromObject<PrivateKey> for elliptic_curve::SecretKey<C>
 where
     C: Curve + CurveExt + CurveArithmetic + AssociatedOid,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
     FieldBytesSize<C>: ModulusSize,
 {
     fn from_kmip_object(object: Object) -> Result<Self, KeyError> {
@@ -177,7 +176,7 @@ where
                         got: pkey.recommended_curve,
                     });
                 };
-                Ok(Self::from_bytes(GenericArray::from_slice(&pkey.d))?)
+                Ok(Self::from_slice(&pkey.d)?)
             }
             KeyMaterial::Bytes(bytes) => match kb.key_format_type {
                 KeyFormatType::PKCS8 => Ok(Self::from_pkcs8_der(bytes)?),

@@ -16,10 +16,9 @@ mod tests {
     #[test]
     fn fuzz() {
         use arbitrary::Arbitrary;
-        use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        getrandom::fill(&mut data).unwrap();
         let unstructured = arbitrary::Unstructured::new(&data);
         let msg = RequestMessage::arbitrary_take_rest(unstructured).unwrap();
 
@@ -29,10 +28,9 @@ mod tests {
     #[test]
     fn fuzz_payload() {
         use arbitrary::Arbitrary;
-        use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        getrandom::fill(&mut data).unwrap();
         let unstructured = arbitrary::Unstructured::new(&data);
         let pl = RequestPayload::arbitrary_take_rest(unstructured).unwrap();
         let msg = RequestMessage::new(ProtocolVersion::V1_0, pl);
@@ -43,10 +41,9 @@ mod tests {
     #[test]
     fn fuzz_create() {
         use arbitrary::Arbitrary;
-        use rand::prelude::*;
         let mut client = setup::new_client();
         let mut data = vec![0u8; 20_000_000];
-        rand::thread_rng().fill_bytes(&mut data);
+        getrandom::fill(&mut data).unwrap();
         let unstructured = arbitrary::Unstructured::new(&data);
         // let msg = RequestMessage::arbitrary_take_rest(unstructured).unwrap();
         let msg = RequestMessage::new(
