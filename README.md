@@ -186,7 +186,7 @@ on.
 
 ## Minimum supported Rust version
 
-**Rust 1.88.0**, edition 2024. The MSRV is checked in CI; bumping it is
+**Rust 1.95.0**, edition 2024. The MSRV is checked in CI; bumping it is
 considered a non-breaking change.
 
 ## Implementation status
