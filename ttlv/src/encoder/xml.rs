@@ -33,7 +33,7 @@ impl XmlEncoder<quick_xml::Writer<Vec<u8>>, Extensions> {
     /// 4-space indentation.
     pub fn new() -> Self {
         Self(
-            quick_xml::Writer::new_with_indent(Vec::new(), b' ', 4),
+            quick_xml::Writer::new_with_indent(Vec::new(), ' ', 4),
             Extensions::new(),
         )
     }
